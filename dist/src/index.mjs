@@ -113,3 +113,62 @@ export async function mockHttp(t) {
         axios: { baseURL: 'http://localhost', socketPath, allowedSocketPaths: [socketPath], proxy: false, maxRedirects: 0 },
     };
 }
+function providerOrigin(value) {
+    let url;
+    try {
+        url = new URL(value);
+    }
+    catch {
+        throw new TypeError('Expected an HTTP(S) origin without a path or credentials');
+    }
+    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if ((url.protocol !== 'https:' && !(loopback && url.protocol === 'http:'))
+        || url.hostname.includes('*') || url.username || url.password || url.pathname !== '/' || url.search || url.hash
+        || !/^https?:\/\/[^/?#@\\\s]+\/?$/i.test(value)) {
+        throw new TypeError('Use an HTTPS origin without a path or credentials. HTTP is allowed on loopback.');
+    }
+    return url.origin;
+}
+/**
+ * Select live transport only when the local caller opts into this exact origin.
+ * Unrelated providers stay mocked. The mock-only helpers never consult the environment.
+ */
+export function testApi(t, origin, options = {}) {
+    const baseURL = providerOrigin(origin);
+    const optedIn = process.env.PROCESS_TEST_LIVE_ORIGIN?.trim();
+    const transport = (fetch) => ({
+        fetch,
+        axiosConfig(axios) {
+            // Earlier adapters can ignore env.fetch and send a real request even in mock mode.
+            const version = /^1\.(\d+)\.\d+$/.exec(axios.VERSION);
+            if (!version || Number(version[1]) < 12) {
+                throw new Error('testApi requires Axios 1.x with custom Fetch support (1.12.0 or later)');
+            }
+            return { baseURL, adapter: 'fetch', env: { fetch } };
+        },
+    });
+    if (!optedIn || providerOrigin(optedIn) !== baseURL) {
+        const api = mockFetch(t, baseURL);
+        return { ...api, ...transport(api.fetch), mode: 'mock' };
+    }
+    if (process.env.CI || process.env.PROCESS_SOURCE_BUILD_JOB_UID
+        || [process.env.npm_config_offline, process.env.NPM_CONFIG_OFFLINE].some(value => value === 'true' || value === '1')) {
+        throw new Error('Live requests are disabled in CI and offline builds. Unset PROCESS_TEST_LIVE_ORIGIN.');
+    }
+    const allowed = new Set(['GET', 'HEAD', ...(options.liveMethods ?? [])]);
+    const send = globalThis.fetch;
+    let active = true;
+    t.after(() => { active = false; });
+    const fetch = async (input, init) => {
+        if (!active)
+            throw new Error('This live test has finished');
+        const request = new Request(typeof input === 'string' ? new URL(input, baseURL) : input, init);
+        if (new URL(request.url).origin !== baseURL)
+            throw new Error('Live request outside the selected origin');
+        if (!allowed.has(request.method))
+            throw new Error('Live method requires explicit opt-in via liveMethods');
+        // Do not forward a request to another destination via a provider redirect.
+        return send(request, { redirect: 'error' });
+    };
+    return { mode: 'live', ...transport(fetch) };
+}

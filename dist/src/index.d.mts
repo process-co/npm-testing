@@ -37,4 +37,31 @@ export interface HttpFixture extends Fixture {
 }
 /** Serve real Node HTTP requests on an isolated Unix socket, without a TCP listener. */
 export declare function mockHttp(t: Context): Promise<HttpFixture>;
+interface TestTransport {
+    readonly fetch: typeof globalThis.fetch;
+    /** Pass the installed Axios module to check custom Fetch support before creating a client. */
+    axiosConfig(axios: {
+        readonly VERSION: string;
+    }): {
+        baseURL: string;
+        adapter: 'fetch';
+        env: {
+            fetch: typeof globalThis.fetch;
+        };
+    };
+}
+export type TestApi = TestTransport & (({
+    readonly mode: 'mock';
+} & Fixture) | {
+    readonly mode: 'live';
+});
+export interface TestApiOptions {
+    /** Additional methods permitted for this live test. GET and HEAD are always permitted. */
+    liveMethods?: readonly ('POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS')[];
+}
+/**
+ * Select live transport only when the local caller opts into this exact origin.
+ * Unrelated providers stay mocked. The mock-only helpers never consult the environment.
+ */
+export declare function testApi(t: Context, origin: string, options?: TestApiOptions): TestApi;
 export {};
