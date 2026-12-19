@@ -1,0 +1,44 @@
+name: Publish testing
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Verify the distribution and select the npm tag
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-stage\.[0-9]+)?$ ]]
+          tag=latest
+          if [[ "$GITHUB_REF_NAME" == *-stage.* ]]; then tag=stage; fi
+          echo "NPM_TAG=$tag" >> "$GITHUB_ENV"
+          npm pkg set "version=${GITHUB_REF_NAME#v}"
+          test -s dist/src/index.mjs
+          test -s dist/src/index.d.mts
+          grep -Eq '^[0-9a-f]{40}$' SOURCE_COMMIT
+          ! grep -q 'workspace:' package.json
+          npm pack --dry-run
+      - run: npm publish --access public --provenance --tag "$NPM_TAG"
+      - name: Check the published package from a fresh consumer
+        run: |
+          mkdir "$RUNNER_TEMP/consumer"
+          cd "$RUNNER_TEMP/consumer"
+          npm init --yes
+          for attempt in {1..20}; do
+            npm install --ignore-scripts --no-audit --no-fund "@process.co/testing@${GITHUB_REF_NAME#v}" && break
+            sleep 5
+          done
+          node --input-type=module -e "import { mockFetch, mockHttp } from '@process.co/testing'"

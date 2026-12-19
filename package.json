@@ -1,0 +1,31 @@
+{
+  "name": "@process.co/testing",
+  "version": "0.0.0-development",
+  "description": "Offline HTTP and Fetch fixtures for Process element tests",
+  "license": "ISC",
+  "author": "Process.co Team",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/process-co/npm-testing.git"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  },
+  "engines": {
+    "node": ">=22.15"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.mts",
+      "default": "./dist/src/index.mjs"
+    }
+  },
+  "types": "./dist/src/index.d.mts",
+  "files": [
+    "dist/src",
+    "CHANGELOG.md",
+    "SOURCE_COMMIT"
+  ]
+}
