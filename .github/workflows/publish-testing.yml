@@ -2,13 +2,22 @@ name: Publish testing
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to verify without publishing
+        type: string
+        required: true
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   publish:
+    if: github.event_name == 'release'
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -32,13 +41,39 @@ jobs:
           ! grep -q 'workspace:' package.json
           npm pack --dry-run
       - run: npm publish --access public --provenance --tag "$NPM_TAG"
+
+  verify:
+    needs: publish
+    if: >-
+      !cancelled() && (needs.publish.result == 'success' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
       - name: Check the published package from a fresh consumer
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-stage\.[0-9]+)?$ ]]
+          version="${RELEASE_TAG#v}"
+          package="@process.co/testing@$version"
           mkdir "$RUNNER_TEMP/consumer"
           cd "$RUNNER_TEMP/consumer"
           npm init --yes
-          for attempt in {1..20}; do
-            npm install --ignore-scripts --no-audit --no-fund "@process.co/testing@${GITHUB_REF_NAME#v}" && break
-            sleep 5
+          # New versions can take several minutes to reach the public registry.
+          for attempt in {1..60}; do
+            if npm install --prefer-online --ignore-scripts --no-audit --no-fund --fetch-retries=1 "$package"; then
+              break
+            fi
+            if [[ "$attempt" == 60 ]]; then
+              echo "::error::$package is unavailable. Run verification again for $RELEASE_TAG."
+              exit 1
+            fi
+            sleep 10
           done
+          test "$(node -p "require('./node_modules/@process.co/testing/package.json').version")" = "$version"
           node --input-type=module -e "import { mockFetch, mockHttp } from '@process.co/testing'"
+          node -e "require('@process.co/testing')"
